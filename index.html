@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Audio Photo GPS - Enviar Fotos</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg-gradient: linear-gradient(135deg, #0d1117 0%, #161b22 50%, #0a0e14 100%);
+      --accent-color: #3b82f6;
+      --accent-glow: rgba(59, 130, 246, 0.35);
+      --success-color: #10b981;
+      --danger-color: #ef4444;
+      --card-bg: rgba(255, 255, 255, 0.05);
+      --card-border: rgba(255, 255, 255, 0.1);
+      --text-main: #f0f6fc;
+      --text-muted: #8b949e;
+      --radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background: var(--bg-gradient);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+      overflow-x: hidden;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* HEADER */
+    header {
+      text-align: center;
+      padding: 12px 0 8px;
+    }
+
+    .badge-app {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(59, 130, 246, 0.15);
+      color: #60a5fa;
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      padding: 4px 12px;
+      border-radius: 20px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+
+    h1 {
+      font-size: 1.6rem;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      background: linear-gradient(135deg, #ffffff 30%, #93c5fd 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subtitle {
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    /* STATUS CARD */
+    .status-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .status-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .status-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #f59e0b;
+      box-shadow: 0 0 10px #f59e0b;
+      animation: pulse 1.8s infinite;
+    }
+
+    .status-dot.connected {
+      background: var(--success-color);
+      box-shadow: 0 0 12px var(--success-color);
+    }
+
+    .status-dot.error {
+      background: var(--danger-color);
+      box-shadow: 0 0 12px var(--danger-color);
+    }
+
+    .status-text {
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .peer-badge {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-family: monospace;
+      background: rgba(0, 0, 0, 0.3);
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+
+    /* SELECTOR / DROP ZONE */
+    .dropzone {
+      background: var(--card-bg);
+      border: 2px dashed rgba(59, 130, 246, 0.4);
+      border-radius: var(--radius);
+      padding: 28px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dropzone:active, .dropzone.dragover {
+      background: rgba(59, 130, 246, 0.12);
+      border-color: var(--accent-color);
+      transform: scale(0.99);
+    }
+
+    .dropzone-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.2), rgba(37, 99, 235, 0.4));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      box-shadow: 0 4px 15px var(--accent-glow);
+    }
+
+    .dropzone h3 {
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    .dropzone p {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      max-width: 280px;
+    }
+
+    .file-input {
+      display: none;
+    }
+
+    /* PREVIEW GALLERY */
+    .preview-section {
+      display: none;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .preview-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 4px;
+    }
+
+    .preview-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    .btn-clear {
+      background: none;
+      border: none;
+      color: var(--danger-color);
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      max-height: 280px;
+      overflow-y: auto;
+      padding: 4px;
+    }
+
+    .preview-item {
+      position: relative;
+      aspect-ratio: 1;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--card-border);
+      background: #000;
+    }
+
+    .preview-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .preview-remove {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.7);
+      color: #fff;
+      border: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* SEND BUTTON & PROGRESS */
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .btn-send {
+      width: 100%;
+      background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+      color: #fff;
+      border: none;
+      padding: 15px;
+      border-radius: var(--radius);
+      font-size: 1.05rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      box-shadow: 0 6px 20px var(--accent-glow);
+      transition: all 0.2s ease;
+    }
+
+    .btn-send:active {
+      transform: scale(0.98);
+      filter: brightness(0.9);
+    }
+
+    .btn-send:disabled {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-muted);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* PROGRESS BAR */
+    .progress-card {
+      display: none;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius);
+      padding: 16px;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .progress-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+    }
+
+    .progress-bar-bg {
+      width: 100%;
+      height: 10px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .progress-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #3b82f6, #10b981);
+      border-radius: 10px;
+      transition: width 0.15s ease;
+    }
+
+    /* SUCCESS SCREEN */
+    .success-card {
+      display: none;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      border-radius: var(--radius);
+      padding: 24px 16px;
+      text-align: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .success-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: var(--success-color);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28px;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(1.15); }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <header>
+      <div class="badge-app">🛰️ Audio Photo GPS</div>
+      <h1>Compartir Fotos con la Ruta</h1>
+      <p class="subtitle">Tus fotos se colocarán automáticamente en el mapa</p>
+    </header>
+
+    <!-- STATUS CARD -->
+    <div class="status-card">
+      <div class="status-info">
+        <div id="statusDot" class="status-dot"></div>
+        <span id="statusText" class="status-text">Conectando con el grabador...</span>
+      </div>
+      <div id="peerBadge" class="peer-badge">--</div>
+    </div>
+
+    <!-- DROPZONE / SELECTOR -->
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+      <div class="dropzone-icon">📷</div>
+      <h3>Selecciona las Fotos</h3>
+      <p>Pulsa aquí para abrir tu galería y elegir las fotos que quieras enviar a la ruta.</p>
+      <input type="file" id="fileInput" class="file-input" multiple accept="image/*">
+    </div>
+
+    <!-- PREVIEW -->
+    <div class="preview-section" id="previewSection">
+      <div class="preview-header">
+        <span class="preview-title" id="previewTitle">0 fotos seleccionadas</span>
+        <button class="btn-clear" onclick="clearSelection()">Limpiar</button>
+      </div>
+      <div class="preview-grid" id="previewGrid"></div>
+    </div>
+
+    <!-- ACTIONS -->
+    <div class="actions">
+      <button class="btn-send" id="btnSend" disabled onclick="startUpload()">
+        <span>🚀 Enviar a la Ruta</span>
+      </button>
+    </div>
+
+    <!-- PROGRESS -->
+    <div class="progress-card" id="progressCard">
+      <div class="progress-labels">
+        <span id="progressText">Transmitiendo foto 1 de 3...</span>
+        <span id="progressPercent">0%</span>
+      </div>
+      <div class="progress-bar-bg">
+        <div class="progress-bar-fill" id="progressBar"></div>
+      </div>
+    </div>
+
+    <!-- SUCCESS -->
+    <div class="success-card" id="successCard">
+      <div class="success-icon">✓</div>
+      <h3>¡Fotos Entregadas con Éxito!</h3>
+      <p class="subtitle" id="successSub">Tus fotos ya forman parte del recorrido en el mapa.</p>
+      <button class="btn-send" style="margin-top: 10px;" onclick="resetForMore()">Enviar Más Fotos</button>
+    </div>
+  </div>
+
+  <script>
+    const CHUNK_SIZE = 48 * 1024; // 48KB por paquete para máxima estabilidad WebRTC
+    let selectedFiles = [];
+    let peer = null;
+    let conn = null;
+    let targetPeerId = null;
+
+    // 1. Obtener Peer ID de la URL
+    const urlParams = new URLSearchParams(window.location.search);
+    targetPeerId = urlParams.get('peer');
+
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const peerBadge = document.getElementById('peerBadge');
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const previewSection = document.getElementById('previewSection');
+    const previewGrid = document.getElementById('previewGrid');
+    const previewTitle = document.getElementById('previewTitle');
+    const btnSend = document.getElementById('btnSend');
+    const progressCard = document.getElementById('progressCard');
+    const progressBar = document.getElementById('progressBar');
+    const progressText = document.getElementById('progressText');
+    const progressPercent = document.getElementById('progressPercent');
+    const successCard = document.getElementById('successCard');
+    const successSub = document.getElementById('successSub');
+
+    if (!targetPeerId) {
+      statusDot.className = 'status-dot error';
+      statusText.textContent = 'Enlace incompleto: Falta el ID de la ruta';
+      peerBadge.textContent = 'ERROR';
+    } else {
+      peerBadge.textContent = targetPeerId.slice(-6).toUpperCase();
+      initPeer();
+    }
+
+    function initPeer() {
+      // Cliente efímero
+      peer = new Peer({
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' }
+          ]
+        }
+      });
+
+      peer.on('open', (id) => {
+        statusText.textContent = 'Enlazando con el móvil receptor...';
+        connectToHost();
+      });
+
+      peer.on('error', (err) => {
+        console.error('Peer error:', err);
+        statusDot.className = 'status-dot error';
+        statusText.textContent = 'Error de conexión: ' + (err.message || 'Verifica tu red');
+      });
+    }
+
+    function connectToHost() {
+      conn = peer.connect(targetPeerId, { reliable: true });
+
+      conn.on('open', () => {
+        statusDot.className = 'status-dot connected';
+        statusText.textContent = '🟢 Conectado con la ruta activa';
+        updateSendButtonState();
+      });
+
+      conn.on('close', () => {
+        statusDot.className = 'status-dot error';
+        statusText.textContent = 'Conexión cerrada por el receptor';
+        btnSend.disabled = true;
+      });
+
+      conn.on('error', (err) => {
+        console.error('Conn error:', err);
+        statusDot.className = 'status-dot error';
+        statusText.textContent = 'Error al comunicarse con la ruta';
+      });
+    }
+
+    // Manejo de Archivos
+    fileInput.addEventListener('change', (e) => {
+      handleFiles(Array.from(e.target.files));
+      fileInput.value = '';
+    });
+
+    function handleFiles(files) {
+      const imageFiles = files.filter(f => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+
+      selectedFiles = [...selectedFiles, ...imageFiles];
+      renderPreviews();
+    }
+
+    function renderPreviews() {
+      previewGrid.innerHTML = '';
+      if (selectedFiles.length === 0) {
+        previewSection.style.display = 'none';
+        updateSendButtonState();
+        return;
+      }
+
+      previewSection.style.display = 'flex';
+      previewTitle.textContent = `${selectedFiles.length} foto${selectedFiles.length > 1 ? 's' : ''} seleccionada${selectedFiles.length > 1 ? 's' : ''}`;
+
+      selectedFiles.forEach((file, index) => {
+        const item = document.createElement('div');
+        item.className = 'preview-item';
+
+        const img = document.createElement('img');
+        img.src = URL.createObjectURL(file);
+
+        const btnRemove = document.createElement('button');
+        btnRemove.className = 'preview-remove';
+        btnRemove.innerHTML = '✕';
+        btnRemove.onclick = (e) => {
+          e.stopPropagation();
+          selectedFiles.splice(index, 1);
+          renderPreviews();
+        };
+
+        item.appendChild(img);
+        item.appendChild(btnRemove);
+        previewGrid.appendChild(item);
+      });
+
+      updateSendButtonState();
+    }
+
+    function clearSelection() {
+      selectedFiles = [];
+      renderPreviews();
+    }
+
+    function updateSendButtonState() {
+      const isConnected = conn && conn.open;
+      btnSend.disabled = !isConnected || selectedFiles.length === 0;
+    }
+
+    // ENVÍO DE FOTOS POR CHUNKS WEBRTC
+    async function startUpload() {
+      if (!conn || !conn.open || selectedFiles.length === 0) return;
+
+      btnSend.disabled = true;
+      dropzone.style.display = 'none';
+      previewSection.style.display = 'none';
+      progressCard.style.display = 'flex';
+
+      const totalFiles = selectedFiles.length;
+
+      for (let i = 0; i < totalFiles; i++) {
+        const file = selectedFiles[i];
+        progressText.textContent = `Enviando ${i + 1} de ${totalFiles}: ${file.name}`;
+        
+        await sendSingleFile(file, (percent) => {
+          const overall = Math.round(((i / totalFiles) * 100) + (percent / totalFiles));
+          progressBar.style.width = `${overall}%`;
+          progressPercent.textContent = `${overall}%`;
+        });
+      }
+
+      // Finalizado
+      progressBar.style.width = '100%';
+      progressPercent.textContent = '100%';
+      progressCard.style.display = 'none';
+      successSub.textContent = `Se han transmitido ${totalFiles} foto${totalFiles > 1 ? 's' : ''} y ya están colocadas en el mapa.`;
+      successCard.style.display = 'flex';
+    }
+
+    function sendSingleFile(file, onProgress) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = async () => {
+          const buffer = reader.result;
+          const byteLength = buffer.byteLength;
+
+          // 1. Mensaje de cabecera con metadatos
+          conn.send({
+            type: 'FILE_START',
+            name: file.name,
+            size: byteLength,
+            mimeType: file.type,
+            lastModified: file.lastModified
+          });
+
+          // 2. Transmisión por bloques con control de flujo
+          let offset = 0;
+          while (offset < byteLength) {
+            const chunk = buffer.slice(offset, offset + CHUNK_SIZE);
+            conn.send({
+              type: 'FILE_CHUNK',
+              name: file.name,
+              offset: offset,
+              data: chunk
+            });
+
+            offset += CHUNK_SIZE;
+            const progress = Math.min(100, Math.round((offset / byteLength) * 100));
+            onProgress(progress);
+
+            // Pequeña pausa para no saturar el buffer WebRTC
+            if (conn.dataChannel && conn.dataChannel.bufferedAmount > 256 * 1024) {
+              await new Promise(r => setTimeout(r, 40));
+            }
+          }
+
+          // 3. Mensaje de finalización
+          conn.send({
+            type: 'FILE_END',
+            name: file.name
+          });
+
+          resolve();
+        };
+
+        reader.onerror = reject;
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    function resetForMore() {
+      selectedFiles = [];
+      renderPreviews();
+      successCard.style.display = 'none';
+      dropzone.style.display = 'flex';
+      updateSendButtonState();
+    }
+  </script>
+</body>
+</html>
