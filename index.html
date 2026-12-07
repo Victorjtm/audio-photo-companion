@@ -208,6 +208,36 @@
 
     .btn-pick:active { transform: scale(0.98); }
 
+    .btn-retry {
+      display: none;
+      background: var(--accent-color);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .status-help {
+      display: none;
+      font-size: 0.82rem;
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.1);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      border-radius: 12px;
+      padding: 10px 12px;
+      line-height: 1.35;
+    }
+
+    .send-hint {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
     .notice {
       display: none;
       font-size: 0.85rem;
@@ -444,7 +474,9 @@
         <span id="statusText" class="status-text">Conectando con el grabador...</span>
       </div>
       <div id="peerBadge" class="peer-badge">--</div>
+      <button class="btn-retry" id="btnRetry" type="button" onclick="retryConnection(true)">Reintentar</button>
     </div>
+    <div class="status-help" id="statusHelp"></div>
 
     <!-- DROPZONE / SELECTOR -->
     <div class="dropzone" id="dropzone">
@@ -475,6 +507,7 @@
       <button class="btn-send" id="btnSend" disabled onclick="startUpload()">
         <span>🚀 Enviar a la Ruta</span>
       </button>
+      <div class="send-hint" id="sendHint">Elige qué enviar</div>
     </div>
 
     <!-- PROGRESS -->
@@ -507,6 +540,10 @@
     const DONE_TIMEOUT_MS = 5 * 60000;         // Tiempo máximo para que el receptor guarde el fichero
     const MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024;
     const HELLO_WAIT_MS = 3000;
+    const CONNECT_TIMEOUT_MS = 20000;          // Sin enlace en este tiempo → aviso y reintento
+    const AUTO_RETRIES = 3;
+    const NETWORK_HELP = 'No se pudo enlazar directamente con el móvil que graba la ruta. Suele pasar cuando los dos móviles usan datos móviles. ' +
+      'Solución: conéctate a la misma WiFi, o activa la zona WiFi (punto de acceso) en el móvil que graba la ruta y conéctate a ella. Después pulsa «Reintentar».';
 
     const VIDEO_EXTS = ['mp4', 'mov', '3gp', 'm4v', 'webm', 'mkv'];
     const AUDIO_EXTS = ['m4a', 'mp3', 'aac', 'wav', 'ogg', 'opus', 'amr', 'flac', 'weba', '3ga'];
@@ -522,6 +559,9 @@
     let lastAckAt = 0;
     const doneWaiters = new Map();
     let idCounter = 0;
+    let connectTimer = null;
+    let autoRetries = 0;
+    let uploading = false;
 
     const urlParams = new URLSearchParams(window.location.search);
     targetPeerId = urlParams.get('peer');
@@ -544,6 +584,9 @@
     const successCard = document.getElementById('successCard');
     const successTitle = document.getElementById('successTitle');
     const successSub = document.getElementById('successSub');
+    const btnRetry = document.getElementById('btnRetry');
+    const statusHelp = document.getElementById('statusHelp');
+    const sendHint = document.getElementById('sendHint');
 
     if (!targetPeerId) {
       statusDot.className = 'status-dot error';
@@ -552,6 +595,15 @@
     } else {
       peerBadge.textContent = targetPeerId.slice(-6).toUpperCase();
       initPeer();
+    }
+
+    function setStatus(kind, text, help) {
+      statusDot.className = 'status-dot' + (kind === 'ok' ? ' connected' : (kind === 'error' ? ' error' : ''));
+      statusText.textContent = text;
+      statusHelp.textContent = help || '';
+      statusHelp.style.display = help ? 'block' : 'none';
+      btnRetry.style.display = kind === 'error' ? 'inline-block' : 'none';
+      updateSendButtonState();
     }
 
     function initPeer() {
@@ -566,40 +618,108 @@
       });
 
       peer.on('open', () => {
-        statusText.textContent = 'Enlazando con el móvil receptor...';
         connectToHost();
+      });
+
+      peer.on('disconnected', () => {
+        // Se perdió el servidor de enlace (no la conexión de datos): intentar volver
+        try { if (!peer.destroyed) peer.reconnect(); } catch (e) {}
       });
 
       peer.on('error', (err) => {
         console.error('Peer error:', err);
-        statusDot.className = 'status-dot error';
-        statusText.textContent = 'Error de conexión: ' + (err.message || 'Verifica tu red');
+        const type = err && err.type;
+        if (type === 'peer-unavailable') {
+          connectionFailed('El móvil receptor no responde',
+            'El móvil que graba la ruta no está esperando ahora mismo (pantalla apagada o ventana del QR cerrada). ' +
+            'Pide que deje abierta la ventana «Recibir de Acompañante» con la pantalla encendida y pulsa «Reintentar». ' +
+            'Si sigue igual, que cierre y vuelva a abrir el QR y escanéalo de nuevo.');
+        } else if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed' || type === 'disconnected') {
+          connectionFailed('Sin conexión con el servidor de enlace', 'Revisa que tienes internet (WiFi o datos) y pulsa «Reintentar».');
+        } else {
+          connectionFailed('Error de conexión: ' + ((err && err.message) || 'verifica tu red'), NETWORK_HELP);
+        }
       });
     }
 
-    function connectToHost() {
-      conn = peer.connect(targetPeerId, { reliable: true });
+    function clearConnectTimer() {
+      if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
+    }
 
-      conn.on('open', () => {
-        statusDot.className = 'status-dot connected';
-        statusText.textContent = '🟢 Conectado con la ruta activa';
-        updateSendButtonState();
+    function connectionFailed(text, help) {
+      clearConnectTimer();
+      if (conn && conn.open) return;
+      if (!uploading && autoRetries < AUTO_RETRIES) {
+        autoRetries++;
+        setStatus('wait', `Reintentando conexión (${autoRetries}/${AUTO_RETRIES})...`);
+        setTimeout(() => retryConnection(false), 3000);
+        return;
+      }
+      setStatus('error', text, help);
+    }
+
+    function retryConnection(manual) {
+      if (manual) autoRetries = 0;
+      if (conn) {
+        try { conn.removeAllListeners && conn.removeAllListeners(); conn.close(); } catch (e) {}
+        conn = null;
+      }
+      setStatus('wait', 'Enlazando con el móvil receptor...');
+      if (!peer || peer.destroyed) {
+        initPeer();
+      } else if (peer.disconnected) {
+        try { peer.reconnect(); } catch (e) { initPeer(); }
+        // 'open' volverá a llamar a connectToHost
+      } else {
+        connectToHost();
+      }
+    }
+
+    function connectToHost() {
+      setStatus('wait', 'Enlazando con el móvil receptor...');
+      receiverProtocol = 0;
+      const c = peer.connect(targetPeerId, { reliable: true });
+      conn = c;
+
+      clearConnectTimer();
+      connectTimer = setTimeout(() => {
+        if (conn === c && !c.open) connectionFailed('No se pudo enlazar con el móvil receptor', NETWORK_HELP);
+      }, CONNECT_TIMEOUT_MS);
+
+      // Fallo de ICE (redes que no permiten conexión directa): avisar sin esperar al tiempo máximo
+      const watchIce = setInterval(() => {
+        if (conn !== c) { clearInterval(watchIce); return; }
+        const pc = c.peerConnection;
+        if (!pc) return;
+        clearInterval(watchIce);
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (conn === c && pc.iceConnectionState === 'failed') {
+            connectionFailed('No se pudo enlazar con el móvil receptor', NETWORK_HELP);
+          }
+        });
+      }, 200);
+
+      c.on('open', () => {
+        if (conn !== c) return;
+        clearConnectTimer();
+        autoRetries = 0;
+        setStatus('ok', '🟢 Conectado con la ruta activa');
       });
 
-      conn.on('data', handleControlMessage);
+      c.on('data', handleControlMessage);
 
-      conn.on('close', () => {
-        statusDot.className = 'status-dot error';
-        statusText.textContent = 'Conexión cerrada por el receptor';
-        btnSend.disabled = true;
+      c.on('close', () => {
+        if (conn !== c) return;
         for (const [, w] of doneWaiters) w({ ok: false, error: 'Conexión cerrada' });
         doneWaiters.clear();
+        connectionFailed('Conexión cerrada por el receptor',
+          'Se ha cortado la conexión con el móvil que graba la ruta. Pide que deje abierta la ventana del QR con la pantalla encendida y pulsa «Reintentar». Lo que no se haya enviado sigue seleccionado.');
       });
 
-      conn.on('error', (err) => {
+      c.on('error', (err) => {
         console.error('Conn error:', err);
-        statusDot.className = 'status-dot error';
-        statusText.textContent = 'Error al comunicarse con la ruta';
+        if (conn !== c) return;
+        connectionFailed('Error al comunicarse con la ruta', NETWORK_HELP);
       });
     }
 
@@ -666,6 +786,52 @@
       });
     }
 
+    // Fecha de grabación guardada dentro de un MP4/MOV/M4A (caja 'mvhd', segundos desde 1904 en UTC).
+    // Hace falta porque el selector de fotos de Android entrega nombres numéricos (1000081996.mp4)
+    // y como fecha de modificación pone el momento de elegir el archivo.
+    async function readMp4CreationTime(file) {
+      try {
+        const size = file.size;
+        let off = 0;
+        for (let n = 0; n < 64 && off + 8 <= size; n++) {
+          const dv = new DataView(await readBlock(file, off, Math.min(size, off + 16)));
+          let boxSize = dv.getUint32(0);
+          const type = String.fromCharCode(dv.getUint8(4), dv.getUint8(5), dv.getUint8(6), dv.getUint8(7));
+          let header = 8;
+          if (boxSize === 1) {
+            if (dv.byteLength < 16) return undefined;
+            boxSize = dv.getUint32(8) * 4294967296 + dv.getUint32(12);
+            header = 16;
+          } else if (boxSize === 0) {
+            boxSize = size - off;
+          }
+          if (boxSize < header) return undefined;
+          if (type === 'moov') {
+            const buf = new Uint8Array(await readBlock(file, off + header, Math.min(size, off + Math.min(boxSize, 4 * 1024 * 1024))));
+            for (let i = 0; i + 20 < buf.length; i++) {
+              if (buf[i] === 0x6d && buf[i + 1] === 0x76 && buf[i + 2] === 0x68 && buf[i + 3] === 0x64) { // 'mvhd'
+                const m = new DataView(buf.buffer, buf.byteOffset + i + 4);
+                const secs = m.getUint8(0) === 1 ? m.getUint32(4) * 4294967296 + m.getUint32(8) : m.getUint32(4);
+                if (!secs) return undefined;
+                const ms = (secs - 2082844800) * 1000;
+                return (ms > Date.UTC(2005, 0, 1) && ms < Date.now() + 86400000) ? ms : undefined;
+              }
+            }
+            return undefined;
+          }
+          off += boxSize;
+        }
+      } catch (e) {
+        console.warn('No se pudo leer la fecha interna de', file.name, e);
+      }
+      return undefined;
+    }
+
+    function isIsoMediaFile(file) {
+      const t = (file.type || '').toLowerCase();
+      return /mp4|quicktime|3gpp|m4a/.test(t) || ['mp4', 'mov', 'm4v', '3gp', 'm4a', '3ga'].includes(fileExt(file.name));
+    }
+
     fileInputMedia.addEventListener('change', (e) => {
       handleFiles(Array.from(e.target.files || []));
       fileInputMedia.value = '';
@@ -706,6 +872,7 @@
         const meta = await probeMedia(entry.file, entry.kind);
         if (meta.duration) entry.durationSec = meta.duration;
         if (meta.audioOnly) entry.kind = 'audio';
+        if (isIsoMediaFile(entry.file)) entry.createdAt = await readMp4CreationTime(entry.file);
       }
       renderPreviews();
     }
@@ -806,8 +973,12 @@
     }
 
     function updateSendButtonState() {
-      const isConnected = conn && conn.open;
-      btnSend.disabled = !isConnected || selected.length === 0;
+      const isConnected = !!(conn && conn.open);
+      btnSend.disabled = uploading || !isConnected || selected.length === 0;
+      if (uploading) sendHint.textContent = '';
+      else if (selected.length === 0) sendHint.textContent = isConnected ? 'Elige qué enviar' : 'Elige qué enviar mientras se conecta';
+      else if (!isConnected) sendHint.textContent = 'El botón se activará cuando haya conexión con el móvil que graba la ruta';
+      else sendHint.textContent = '';
     }
 
     // ===== Envío =====
@@ -875,7 +1046,8 @@
         mimeType: file.type,
         kind: entry.kind,
         lastModified: file.lastModified,
-        durationSec: entry.durationSec
+        durationSec: entry.durationSec,
+        createdAt: entry.createdAt
       });
 
       let offset = 0;
@@ -905,7 +1077,8 @@
     async function startUpload() {
       if (!conn || !conn.open || selected.length === 0) return;
 
-      btnSend.disabled = true;
+      uploading = true;
+      updateSendButtonState();
       await waitForHello();
 
       let toSend = selected;
@@ -913,6 +1086,7 @@
         toSend = selected.filter(e => e.kind === 'foto');
         showNotice('La app del móvil receptor está desactualizada y solo acepta fotos. Actualízala para enviar vídeos y audios.');
         if (toSend.length === 0) {
+          uploading = false;
           updateSendButtonState();
           return;
         }
@@ -955,6 +1129,7 @@
       }
 
       try { if (wakeLock) await wakeLock.release(); } catch (e) {}
+      uploading = false;
 
       progressBar.style.width = '100%';
       progressPercent.textContent = '100%';
